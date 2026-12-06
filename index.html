@@ -6,6 +6,9 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Macros">
 <title>Macros por Voz</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="icon" href="icon.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -403,7 +406,7 @@ function greet(){$('#hello').textContent=profile?.name?`Hola, ${profile.name}. C
 
 /* ---------- Claude: estimate macros (Supabase edge function) ---------- */
 const SB_URL="https://mhveodppuzodhfdsbjxr.supabase.co", SB_KEY="sb_publishable_fZSBtp2JARIkEW983B7gXQ_pkFpNpbZ";
-const sb=window.supabase?window.supabase.createClient(SB_URL,SB_KEY):null;
+const sb=window.supabase?window.supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true,storageKey:'macrosvoz-auth'}}):null;
 function shrink(file){return new Promise((res,rej)=>{const img=new Image();img.onload=()=>{const m=1280,k=Math.min(1,m/Math.max(img.width,img.height));const c=document.createElement('canvas');c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);c.getContext('2d').drawImage(img,0,0,c.width,c.height);res(c.toDataURL('image/jpeg',.85).split(',')[1])};img.onerror=rej;img.src=URL.createObjectURL(file)})}
 async function estimate(fix){
   const said=$('#said').value.trim();
@@ -479,7 +482,7 @@ let mode='in';
 function setMode(m){mode=m;$('#tabIn').setAttribute('aria-pressed',m==='in');$('#tabUp').setAttribute('aria-pressed',m==='up');$('#authGo').textContent=m==='in'?'Entrar':'Crear cuenta';$('#a_pass').autocomplete=m==='in'?'current-password':'new-password';$('#authMsg').textContent=''}
 $('#tabIn').onclick=()=>setMode('in');$('#tabUp').onclick=()=>setMode('up');
 $('#authForm').addEventListener('submit',async e=>{
-  e.preventDefault();const email=$('#a_email').value.trim(),password=$('#a_pass').value;
+  e.preventDefault();const email=$('#a_email').value.trim(),password=$('#a_pass').value;try{localStorage.setItem('macrosvoz-email',email)}catch(_){}
   $('#authGo').disabled=true;$('#authMsg').textContent='Un momento…';
   const r=mode==='in'?await sb.auth.signInWithPassword({email,password}):await sb.auth.signUp({email,password});
   $('#authGo').disabled=false;
@@ -497,12 +500,15 @@ async function startFor(user){
   greet();watch();
   if(!profile)openProfile();
 }
+try{const em=localStorage.getItem('macrosvoz-email');if(em)$('#a_email').value=em}catch(_){}
 renderChips();renderDash();renderLog();renderDay();
 if(!SR)$('#micHint').innerHTML='Para dictar, toca el <b>micrófono de tu teclado</b> dentro del cuadro de texto.';
 if(!sb){$('#log').innerHTML='<p class="err">No se pudo cargar la app. Revisa tu conexión.</p>'}
 else{
   sb.auth.getSession().then(({data})=>startFor(data.session?.user||null));
   sb.auth.onAuthStateChange((_ev,session)=>startFor(session?.user||null));
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)sb.auth.getSession()});
+  if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
 }
 }
 </script>
