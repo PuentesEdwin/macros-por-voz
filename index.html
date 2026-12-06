@@ -195,7 +195,7 @@ const NAMES = {p:'Proteína',c:'Carbohidratos',g:'Grasa',f:'Fibra'};
 const ymd = d => d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
 let day = new Date(); day.setHours(12,0,0,0);
 let profile = null, meals = [], draft = null, photo = null, mealType = guessMeal(), unsub = null;
-let store = null;
+let store = null, editing = null;
 
 function guessMeal(){const h=new Date().getHours();return h<11?'Desayuno':h<15?'Almuerzo':h<18?'Merienda':'Cena';}
 
@@ -208,6 +208,7 @@ function sbStore(sb,uid){
     async setProfile(p){const {error}=await sb.from('profiles').upsert({id:uid,data:p,updated_at:new Date().toISOString()});if(error)throw error},
     watchDay(d,fn){let alive=true;reload=async()=>{const {data,error}=await sb.from('meals').select('*').eq('date',d).order('ts');if(!alive)return;if(error){$('#log').innerHTML='<p class="err">No pude leer tus comidas.</p>';return}fn(data.map(m=>({...m,ts:new Date(m.ts).getTime()})))};reload();return()=>{alive=false}},
     async addMeal(m){const {error}=await sb.from('meals').insert({...m,ts:new Date(m.ts).toISOString()});if(error)throw error;reload&&reload()},
+    async updMeal(id,m){const {error}=await sb.from('meals').update(m).eq('id',id);if(error)throw error;reload&&reload()},
     async delMeal(id){const {error}=await sb.from('meals').delete().eq('id',id);if(error)throw error;reload&&reload()}
   };
 }
@@ -255,7 +256,7 @@ function renderLog(){
     <div class="macros">${['p','c','g','f'].map(k=>`<span><i class="dot" style="background:${COL[k]}"></i>${SHORT[k]} ${r0(m.tot?.[k])} g</span>`).join('')}</div>
     ${m.texto?`<p class="said">“${esc(m.texto)}”</p>`:''}
     <ul class="sm">${(m.items||[]).map(i=>`<li><span>${esc(i.nombre)}${i.cantidad?' · '+esc(i.cantidad):''}</span><span>${r0(i.kcal)} kcal</span></li>`).join('')}</ul>
-    <button class="x" data-del="${esc(m.id)}" style="margin-top:6px">Borrar</button>
+    <div style="display:flex;gap:14px;margin-top:6px"><button class="x" data-edit="${esc(m.id)}">Editar</button><button class="x" data-del="${esc(m.id)}">Borrar</button></div>
   </div>`).join('');
 }
 
@@ -265,9 +266,9 @@ function renderDraft(){
   const box=$('#result');
   if(!draft){box.innerHTML='';return}
   if(draft.loading){box.innerHTML=`<div class="note">Calculando… ${draft.photo?'(leyendo la foto) ':''}esto toma unos segundos.</div>`;return}
-  if(draft.error){box.innerHTML=`<p class="err">${esc(draft.error)}</p>`;return}
-  const t=sumItems(draft.items), T=profile?.t, s=totals(meals);
-  box.innerHTML=`<div class="items">${draft.items.map((i,n)=>`<div class="it">
+  if(draft.error){box.innerHTML=`<p class="err">${esc(draft.error)}</p>${editing?'<div class="tools"><button class="ghost" id="discard">Cancelar edición</button></div>':''}`;return}
+  const t=sumItems(draft.items), T=profile?.t, s=totals(editing?meals.filter(m=>m.id!==editing.id):meals);
+  box.innerHTML=`${editing?`<div class="note" style="margin-bottom:10px">Editando tu <b>${esc(editing.tipo.toLowerCase())}</b>${editing.ts?' de las '+new Date(editing.ts).toLocaleTimeString('es',{hour:'numeric',minute:'2-digit'}):''}. Corrige abajo y toca <b>Guardar cambios</b>.</div>`:''}<div class="items">${draft.items.map((i,n)=>`<div class="it">
       <div><div class="n">${esc(i.nombre)}</div><div class="q">${esc(i.cantidad||'')}${i.supuesto?' · '+esc(i.supuesto):''}</div></div>
       <div class="k">${r0(i.kcal)} kcal</div>
       <div class="m">P ${r0(i.p)} · C ${r0(i.c)} · G ${r0(i.g)} · Fib ${r0(i.fibra)}</div>
@@ -275,12 +276,12 @@ function renderDraft(){
     <div class="tot"><span>Total ${esc(mealType.toLowerCase())}</span><span>${t.kcal} kcal · P ${t.p} · C ${t.c} · G ${t.g}</span></div>
     ${T?`<p class="left">Después de esta comida te quedarían <b>${T.kcal-s.kcal-t.kcal} kcal</b> y <b>${T.p-s.p-t.p} g</b> de proteína.</p>`:''}
     ${draft.nota?`<div class="note">${esc(draft.nota)}</div>`:''}
-    <details class="fix" ${draft.photoUsed?'open':''}><summary>¿Algo no es así? Corrige lo que detecté</summary>
+    <details class="fix" ${draft.photoUsed||editing?'open':''}><summary>¿Algo no es así? Corrige lo que detecté</summary>
       <p class="hint" style="margin:6px 0">Cambia, borra o agrega en cada línea. Ej: “1 huevo entero y 3 claras”.</p>
       <textarea id="fixText">${esc(draft.items.map(i=>i.nombre+(i.cantidad?' · '+i.cantidad:'')).join('\n'))}</textarea>
       <div class="tools"><button type="button" class="ghost" id="recalc" style="flex:1">Recalcular con mis cambios</button></div>
     </details>
-    <div class="tools"><button class="ghost" id="discard">Descartar</button><button class="go" id="save" ${draft.items.length?'':'disabled'}>Guardar ${esc(mealType.toLowerCase())}</button></div>
+    <div class="tools"><button class="ghost" id="discard">${editing?'Cancelar':'Descartar'}</button><button class="go" id="save" ${draft.items.length?'':'disabled'}>${editing?'Guardar cambios':'Guardar '+esc(mealType.toLowerCase())}</button></div>
 `;
 }
 
@@ -436,19 +437,23 @@ $('#calc').onclick=()=>estimate();
 $('#result').addEventListener('click',async e=>{
   const rm=e.target.closest('[data-rm]');
   if(rm){draft.items.splice(+rm.dataset.rm,1);renderDraft();return}
-  if(e.target.id==='discard'){draft=null;renderDraft();return}
+  if(e.target.id==='discard'){draft=null;if(editing){editing=null;$('#said').value=''}renderDraft();return}
   if(e.target.id==='recalc'){const f=$('#fixText').value.trim();if(f)estimate(f);return}
   if(e.target.id==='save'){
     if(!store)return;
     e.target.disabled=true;
     const t=sumItems(draft.items);
     const d=new Date(day);const now=new Date();d.setHours(now.getHours(),now.getMinutes());
-    try{await store.addMeal({date:ymd(day),ts:d.getTime(),tipo:mealType,texto:draft.texto||'',items:draft.items,tot:t});
-      draft=null;photo=null;$('#photoRow').hidden=true;$('#said').value='';renderDraft();
+    try{if(editing)await store.updMeal(editing.id,{tipo:mealType,texto:draft.texto||editing.texto||'',items:draft.items,tot:t});
+      else await store.addMeal({date:ymd(day),ts:d.getTime(),tipo:mealType,texto:draft.texto||'',items:draft.items,tot:t});
+      draft=null;editing=null;photo=null;$('#photoRow').hidden=true;$('#said').value='';renderDraft();
     }catch(err){draft.error=null;e.target.disabled=false;$('#result').insertAdjacentHTML('beforeend','<p class="err">No se pudo guardar. Intenta otra vez.</p>')}
   }
 });
 $('#log').addEventListener('click',async e=>{
+  const ed=e.target.closest('[data-edit]');
+  if(ed){const m=meals.find(x=>String(x.id)===ed.dataset.edit);if(!m)return;editing=m;mealType=m.tipo;renderChips();photo=null;$('#photoRow').hidden=true;$('#said').value=m.texto||'';
+    draft={items:(m.items||[]).map(i=>({...i})),nota:'',texto:m.texto||''};renderDraft();$('#said').closest('.card,section,div').scrollIntoView({behavior:'smooth',block:'start'});return}
   const b=e.target.closest('[data-del]');if(!b)return;
   if(b.dataset.armed){try{await store.delMeal(b.dataset.del)}catch(err){b.textContent='No se pudo borrar'}return}
   b.dataset.armed='1';b.textContent='Toca otra vez para borrar';setTimeout(()=>{if(b.isConnected){delete b.dataset.armed;b.textContent='Borrar'}},3000);
