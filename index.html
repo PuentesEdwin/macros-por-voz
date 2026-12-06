@@ -113,6 +113,9 @@ label input,label select{margin-top:4px}
 .calc{background:var(--soft);border-radius:14px;padding:14px;margin:6px 0 14px;font-size:14px;color:var(--mute)}
 .calc b{color:var(--ink)}
 .gear{background:rgba(255,255,255,.12);color:var(--bandInk);border:0;border-radius:999px;height:40px;padding:0 14px;font:500 15px Inter,sans-serif;cursor:pointer}
+.fix{margin-top:12px;border:1px solid var(--line);border-radius:14px;padding:10px 12px}
+.fix summary{cursor:pointer;font-weight:600;font-size:15px}
+.fix textarea{min-height:96px}
 .left{font-size:15px;margin-top:6px;color:var(--mute)}
 @media(max-width:760px){.dash{grid-template-columns:minmax(0,1fr)}.dial{max-width:230px}.main{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:420px){.grid4{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -269,8 +272,13 @@ function renderDraft(){
     <div class="tot"><span>Total ${esc(mealType.toLowerCase())}</span><span>${t.kcal} kcal · P ${t.p} · C ${t.c} · G ${t.g}</span></div>
     ${T?`<p class="left">Después de esta comida te quedarían <b>${T.kcal-s.kcal-t.kcal} kcal</b> y <b>${T.p-s.p-t.p} g</b> de proteína.</p>`:''}
     ${draft.nota?`<div class="note">${esc(draft.nota)}</div>`:''}
+    <details class="fix" ${draft.photoUsed?'open':''}><summary>¿Algo no es así? Corrige lo que detecté</summary>
+      <p class="hint" style="margin:6px 0">Cambia, borra o agrega en cada línea. Ej: “1 huevo entero y 3 claras”.</p>
+      <textarea id="fixText">${esc(draft.items.map(i=>i.nombre+(i.cantidad?' · '+i.cantidad:'')).join('\n'))}</textarea>
+      <div class="tools"><button type="button" class="ghost" id="recalc" style="flex:1">Recalcular con mis cambios</button></div>
+    </details>
     <div class="tools"><button class="ghost" id="discard">Descartar</button><button class="go" id="save" ${draft.items.length?'':'disabled'}>Guardar ${esc(mealType.toLowerCase())}</button></div>
-    <p class="hint">¿Algo no cuadra? Corrige el texto arriba (por ejemplo “eran 8 oz”) y vuelve a calcular.</p>`;
+`;
 }
 
 function renderChips(){$('#mealType').innerHTML=MEALS.map(m=>`<button class="chip" aria-pressed="${m===mealType}" data-m="${m}">${m}</button>`).join('')}
@@ -397,8 +405,9 @@ function greet(){$('#hello').textContent=profile?.name?`Hola, ${profile.name}. C
 const SB_URL="https://mhveodppuzodhfdsbjxr.supabase.co", SB_KEY="sb_publishable_fZSBtp2JARIkEW983B7gXQ_pkFpNpbZ";
 const sb=window.supabase?window.supabase.createClient(SB_URL,SB_KEY):null;
 function shrink(file){return new Promise((res,rej)=>{const img=new Image();img.onload=()=>{const m=1280,k=Math.min(1,m/Math.max(img.width,img.height));const c=document.createElement('canvas');c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);c.getContext('2d').drawImage(img,0,0,c.width,c.height);res(c.toDataURL('image/jpeg',.85).split(',')[1])};img.onerror=rej;img.src=URL.createObjectURL(file)})}
-async function estimate(){
-  const text=$('#said').value.trim();
+async function estimate(fix){
+  const said=$('#said').value.trim();
+  const text=fix?`Corrección de la persona (esto manda sobre la foto y lo anterior): calcula exactamente estos alimentos y cantidades:\n${fix}`+(said?`\n(Descripción original: ${said})`:''):said;
   if(!text&&!photo){$('#said').focus();return}
   draft={loading:true,photo:!!photo};renderDraft();$('#calc').disabled=true;
   try{
@@ -409,18 +418,19 @@ async function estimate(){
     const out=await r.json().catch(()=>({error:'server'}));
     if(!r.ok)throw out;
     const items=Array.isArray(out?.items)?out.items.filter(i=>i&&i.nombre).map(i=>({nombre:String(i.nombre).slice(0,80),cantidad:String(i.cantidad||'').slice(0,60),supuesto:String(i.supuesto||'').slice(0,120),kcal:r0(i.kcal),p:r0(i.p),c:r0(i.c),g:r0(i.g),fibra:r0(i.fibra)})):[];
-    draft=items.length?{items,nota:String(out.nota||'').slice(0,240),texto:text}:{error:'No encontré alimentos en lo que dijiste. Intenta describirlo de otra forma.'};
+    draft=items.length?{items,nota:String(out.nota||'').slice(0,240),texto:said||(fix||''),photoUsed:!!photo&&!fix}:{error:'No encontré alimentos en lo que dijiste. Intenta describirlo de otra forma.'};
   }catch(e){
     const msg={auth:'Tu sesión expiró. Vuelve a entrar.',no_key:'Falta configurar la clave de la IA en el servidor.',bad_key:'La clave de la IA del servidor no es válida.',rate_limited:'Muchas consultas seguidas. Espera un momento y vuelve a intentar.',refused:'No pude analizar eso. Descríbelo de otra forma.'}[e?.error];
     draft={error:msg||'No pude calcular ahora. Revisa tu conexión e intenta de nuevo.'};
   }
   $('#calc').disabled=false;renderDraft();
 }
-$('#calc').onclick=estimate;
+$('#calc').onclick=()=>estimate();
 $('#result').addEventListener('click',async e=>{
   const rm=e.target.closest('[data-rm]');
   if(rm){draft.items.splice(+rm.dataset.rm,1);renderDraft();return}
   if(e.target.id==='discard'){draft=null;renderDraft();return}
+  if(e.target.id==='recalc'){const f=$('#fixText').value.trim();if(f)estimate(f);return}
   if(e.target.id==='save'){
     if(!store)return;
     e.target.disabled=true;
