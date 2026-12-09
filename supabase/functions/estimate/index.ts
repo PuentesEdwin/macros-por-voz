@@ -44,10 +44,11 @@ function parseLoose(t: string) {
   const a = body.indexOf("{"), b = body.lastIndexOf("}");
   return JSON.parse(a >= 0 && b > a ? body.slice(a, b + 1) : body);
 }
-async function viaGemini(key: string, prompt: string, img: { data: string; media_type: string } | null) {
+type Img = { data: string; media_type: string };
+async function viaGemini(key: string, prompt: string, imgs: Img[]) {
   const model = Deno.env.get("GEMINI_MODEL") || "gemini-3-flash-preview";
   const parts: unknown[] = [];
-  if (img) parts.push({ inline_data: { mime_type: img.media_type, data: img.data } });
+  for (const img of imgs) parts.push({ inline_data: { mime_type: img.media_type, data: img.data } });
   parts.push({ text: prompt + `\n\nResponde SOLO con un objeto JSON, sin texto extra, con esta forma exacta:
 {"items":[{"nombre":"Pechuga de pollo a la plancha","cantidad":"6 oz (170 g)","kcal":280,"p":53,"c":0,"g":6,"fibra":0,"supuesto":""}],"nota":""}` });
   const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
@@ -81,28 +82,30 @@ Deno.serve(async (req) => {
   const apiKey = Deno.env.get("ANTHROPIC_API_KEY");
   if (!geminiKey && !apiKey) return json({ error: "no_key" }, 500);
 
-  let body: { text?: string; mealType?: string; image?: { data: string; media_type: string } };
+  let body: { text?: string; mealType?: string; image?: Img; images?: Img[] };
   try { body = await req.json(); } catch { return json({ error: "bad_json" }, 400); }
   const text = String(body.text || "").slice(0, 2000);
   const mealType = String(body.mealType || "comida").slice(0, 30);
-  const img = body.image && typeof body.image.data === "string" && body.image.data.length < 4_000_000 &&
-      ["image/jpeg", "image/png", "image/webp"].includes(body.image.media_type) ? body.image : null;
-  if (!text && !img) return json({ error: "empty" }, 400);
+  const okImg = (i: Img | undefined): i is Img => !!i && typeof i.data === "string" && i.data.length < 4_000_000 &&
+      ["image/jpeg", "image/png", "image/webp"].includes(i.media_type);
+  const imgs = (Array.isArray(body.images) ? body.images : body.image ? [body.image] : []).filter(okImg).slice(0, 5);
+  if (imgs.reduce((n, i) => n + i.data.length, 0) > 12_000_000) return json({ error: "too_big" }, 413);
+  if (!text && !imgs.length) return json({ error: "empty" }, 400);
 
   const prompt = `Eres nutricionista. Estima las calorías y macros de lo que comió esta persona (${mealType.toLowerCase()}).
 Usa valores típicos de referencia (USDA y etiquetas comunes en EE.UU. y Latinoamérica). Separa cada alimento o bebida en un ítem.
 Si no dice la cantidad, asume una porción típica y explica el supuesto en pocas palabras en "supuesto" (si no hay supuesto, deja "").
 Si es comida de restaurante, considera el aceite y las porciones grandes típicas.
-${img ? "Hay una foto adjunta: si es una etiqueta nutricional, usa sus valores exactos por porción y multiplica por la cantidad que dijo; si es un plato, estima las porciones de lo que se ve." : ""}
+${imgs.length === 1 ? "Hay una foto adjunta: si es una etiqueta nutricional, usa sus valores exactos por porción y multiplica por la cantidad que dijo; si es un plato, estima las porciones de lo que se ve." : ""}${imgs.length > 1 ? `Hay ${imgs.length} fotos adjuntas. Cada etiqueta nutricional corresponde a un alimento distinto: identifica de qué producto es cada una, usa sus valores exactos por porción y multiplica por la cantidad que dijo de ese alimento (si no lo dijo, asume 1 porción y explícalo en "supuesto"). Si alguna foto es de un plato, estima las porciones de lo que se ve. No repitas un alimento dos veces.` : ""}
 "nota" es una frase corta y útil en español (o "" si no hace falta). Números enteros; p, c, g y fibra en gramos.
 
 Lo que dijo la persona:
-<descripcion>${text || "(ver foto)"}</descripcion>`;
+<descripcion>${text || "(ver fotos)"}</descripcion>`;
 
-  if (geminiKey) return await viaGemini(geminiKey, prompt, img);
+  if (geminiKey) return await viaGemini(geminiKey, prompt, imgs);
 
   const content: Anthropic.ContentBlockParam[] = [];
-  if (img) content.push({ type: "image", source: { type: "base64", media_type: img.media_type as "image/jpeg", data: img.data } });
+  for (const img of imgs) content.push({ type: "image", source: { type: "base64", media_type: img.media_type as "image/jpeg", data: img.data } });
   content.push({ type: "text", text: prompt });
 
   const client = new Anthropic({ apiKey });

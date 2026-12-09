@@ -68,6 +68,10 @@ textarea:focus,input:focus,select:focus{outline:2px solid var(--btn);outline-off
 .hint{font-size:14px;color:var(--mute);margin:8px 0 0}
 .photo{display:flex;align-items:center;gap:10px;margin-top:10px;font-size:14px;color:var(--mute)}
 .photo img{width:56px;height:56px;object-fit:cover;border-radius:10px}
+.thumbs{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.thumbs .th{position:relative}
+.thumbs img{width:60px;height:60px;object-fit:cover;border-radius:10px;display:block}
+.thumbs button{position:absolute;top:-6px;right:-6px;width:22px;height:22px;border-radius:50%;border:0;background:var(--ink);color:var(--bg,#fff);font:600 13px/22px Inter,sans-serif;padding:0;cursor:pointer}
 .items{margin-top:14px;border-top:1px dashed var(--line)}
 .it{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:10px 0;border-bottom:1px dashed var(--line)}
 .it .n{font-weight:600}
@@ -160,11 +164,11 @@ label input,label select{margin-top:4px}
     <div class="tools">
       <button type="button" class="ibtn" id="mic" aria-label="Dictar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
       <label class="ibtn" for="pic" aria-label="Foto de etiqueta o plato" style="margin:0"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></label>
-      <input type="file" id="pic" accept="image/*" hidden>
+      <input type="file" id="pic" accept="image/*" multiple hidden>
       <button class="go" id="calc">Calcular macros</button>
     </div>
     <p class="hint" id="micHint">Toca el micrófono y habla. En el celular también puedes usar el micrófono de tu teclado.</p>
-    <div class="photo" id="photoRow" hidden><img id="photoImg" alt=""><span>Foto adjunta (etiqueta o plato)</span><button class="x" id="photoX">Quitar</button></div>
+    <div id="photoRow" hidden><div class="thumbs" id="thumbs"></div><p class="hint" id="photoHint" style="margin:6px 0 0"></p></div>
     <div id="result"></div>
   </section>
 
@@ -201,7 +205,7 @@ const SHORT = {p:'Proteína',c:'Carbs',g:'Grasa',f:'Fibra'};
 const NAMES = {p:'Proteína',c:'Carbohidratos',g:'Grasa',f:'Fibra'};
 const ymd = d => d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
 let day = new Date(); day.setHours(12,0,0,0);
-let profile = null, meals = [], draft = null, photo = null, mealType = guessMeal(), unsub = null;
+let profile = null, meals = [], draft = null, photos = [], mealType = guessMeal(), unsub = null;
 let store = null, editing = null;
 
 function guessMeal(){const h=new Date().getHours();return h<11?'Desayuno':h<15?'Almuerzo':h<18?'Merienda':'Cena';}
@@ -272,7 +276,7 @@ function sumItems(items){return items.reduce((t,i)=>({kcal:t.kcal+r0(i.kcal),p:t
 function renderDraft(){
   const box=$('#result');
   if(!draft){box.innerHTML='';return}
-  if(draft.loading){box.innerHTML=`<div class="note">Calculando… ${draft.photo?'(leyendo la foto) ':''}esto toma unos segundos.</div>`;return}
+  if(draft.loading){box.innerHTML=`<div class="note">Calculando… ${draft.photo?`(leyendo ${draft.photo>1?draft.photo+' fotos':'la foto'}) `:''}esto toma unos segundos.</div>`;return}
   if(draft.error){box.innerHTML=`<p class="err">${esc(draft.error)}</p>${editing?'<div class="tools"><button class="ghost" id="discard">Cancelar edición</button></div>':''}`;return}
   const t=sumItems(draft.items), T=profile?.t, s=totals(editing?meals.filter(m=>m.id!==editing.id):meals);
   box.innerHTML=`${draft.fav!=null&&!editing?`<div class="note" style="margin-bottom:10px">Tu favorita <b>★ ${esc(profile?.favs?.[draft.fav]?.nombre||'')}</b>. Si hoy cambió algo, corrígelo abajo y toca Recalcular. Si no, toca <b>Guardar</b>.</div>`:''}${editing?`<div class="note" style="margin-bottom:10px">Editando tu <b>${esc(editing.tipo.toLowerCase())}</b>${editing.ts?' de las '+new Date(editing.ts).toLocaleTimeString('es',{hour:'numeric',minute:'2-digit'}):''}. Corrige abajo y toca <b>Guardar cambios</b>.</div>`:''}<div class="items">${draft.items.map((i,n)=>`<div class="it">
@@ -421,24 +425,24 @@ const SB_URL="https://mhveodppuzodhfdsbjxr.supabase.co", SB_KEY="sb_publishable_
 const sb=window.supabase?window.supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true,storageKey:'macrosvoz-auth',lock:async(_n,_t,fn)=>await fn()}}):null;
 let curSession=null;
 const withTimeout=(p,ms,code)=>Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej({error:code}),ms))]);
-function shrink(file){return new Promise((res,rej)=>{const img=new Image();const url=URL.createObjectURL(file);img.onload=()=>{URL.revokeObjectURL(url);const m=1280,k=Math.min(1,m/Math.max(img.width,img.height));const c=document.createElement('canvas');c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);c.getContext('2d').drawImage(img,0,0,c.width,c.height);res(c.toDataURL('image/jpeg',.85).split(',')[1])};img.onerror=()=>rej({error:'photo'});img.src=url})}
+function shrink(file){return new Promise((res,rej)=>{const img=new Image();const url=URL.createObjectURL(file);img.onload=()=>{URL.revokeObjectURL(url);const m=photos.length>2?1024:1280,k=Math.min(1,m/Math.max(img.width,img.height));const c=document.createElement('canvas');c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);c.getContext('2d').drawImage(img,0,0,c.width,c.height);res(c.toDataURL('image/jpeg',.85).split(',')[1])};img.onerror=()=>rej({error:'photo'});img.src=url})}
 async function estimate(fix){
   const said=$('#said').value.trim();
   const text=fix?`Corrección de la persona (esto manda sobre la foto y lo anterior): calcula exactamente estos alimentos y cantidades:\n${fix}`+(said?`\n(Descripción original: ${said})`:''):said;
-  if(!text&&!photo){$('#said').focus();return}
+  if(!text&&!photos.length){$('#said').focus();return}
   const prevFav=fix?draft?.fav:null;
-  draft={loading:true,photo:!!photo};renderDraft();$('#calc').disabled=true;
+  draft={loading:true,photo:photos.length};renderDraft();$('#calc').disabled=true;
   try{
     let session=curSession;
     if(!session||(session.expires_at&&session.expires_at*1000<Date.now()+60000)){try{session=(await withTimeout(sb.auth.refreshSession(),15000,'timeout')).data.session||session}catch(_){}}
     const body={text,mealType};
-    if(photo)body.image={media_type:'image/jpeg',data:await withTimeout(shrink(photo),20000,'photo')};
+    if(photos.length)body.images=await withTimeout(Promise.all(photos.map(async f=>({media_type:'image/jpeg',data:await shrink(f)}))),30000,'photo');
     const ctl=new AbortController();const tm=setTimeout(()=>ctl.abort(),90000);
     const r=await fetch(SB_URL+'/functions/v1/estimate',{method:'POST',headers:{'Content-Type':'application/json',apikey:SB_KEY,Authorization:'Bearer '+(session?.access_token||'')},body:JSON.stringify(body),signal:ctl.signal}).catch(e=>{throw {error:e?.name==='AbortError'?'timeout':'net'}}).finally(()=>clearTimeout(tm));
     const out=await r.json().catch(()=>({error:'server'}));
     if(!r.ok)throw out;
     const items=Array.isArray(out?.items)?out.items.filter(i=>i&&i.nombre).map(i=>({nombre:String(i.nombre).slice(0,80),cantidad:String(i.cantidad||'').slice(0,60),supuesto:String(i.supuesto||'').slice(0,120),kcal:r0(i.kcal),p:r0(i.p),c:r0(i.c),g:r0(i.g),fibra:r0(i.fibra)})):[];
-    draft=items.length?{items,nota:String(out.nota||'').slice(0,240),texto:said||(fix||''),photoUsed:!!photo&&!fix,fav:prevFav}:{error:'No encontré alimentos en lo que dijiste. Intenta describirlo de otra forma.'};
+    draft=items.length?{items,nota:String(out.nota||'').slice(0,240),texto:said||(fix||''),photoUsed:!!photos.length&&!fix,fav:prevFav}:{error:'No encontré alimentos en lo que dijiste. Intenta describirlo de otra forma.'};
   }catch(e){
     const msg={auth:'Tu sesión expiró. Vuelve a entrar.',no_key:'Falta configurar la clave de la IA en el servidor.',bad_key:'La clave de la IA del servidor no es válida.',rate_limited:'Muchas consultas seguidas. Espera un momento y vuelve a intentar.',refused:'No pude analizar eso. Descríbelo de otra forma.',timeout:'Tardó demasiado. Intenta otra vez.',photo:'No pude leer esa foto. Prueba con otra o toma una captura de pantalla.'}[e?.error];
     draft={error:msg||'No pude calcular ahora. Revisa tu conexión e intenta de nuevo.'};
@@ -459,7 +463,7 @@ $('#result').addEventListener('click',async e=>{
     const d=new Date(day);const now=new Date();d.setHours(now.getHours(),now.getMinutes());
     try{if(editing)await store.updMeal(editing.id,{tipo:mealType,texto:draft.texto||editing.texto||'',items:draft.items,tot:t});
       else await store.addMeal({date:ymd(day),ts:d.getTime(),tipo:mealType,texto:draft.texto||'',items:draft.items,tot:t});
-      draft=null;editing=null;photo=null;$('#photoRow').hidden=true;$('#said').value='';renderDraft();
+      draft=null;editing=null;clearPhotos();$('#said').value='';renderDraft();
     }catch(err){draft.error=null;e.target.disabled=false;$('#result').insertAdjacentHTML('beforeend','<p class="err">No se pudo guardar. Intenta otra vez.</p>')}
   }
 });
@@ -467,18 +471,24 @@ $('#log').addEventListener('click',async e=>{
   const fa=e.target.closest('[data-favadd]');
   if(fa){const m=meals.find(x=>String(x.id)===fa.dataset.favadd);if(!m||!store)return;const f=[...(profile?.favs||[])];const base='Mi '+m.tipo.toLowerCase();let n=base,k=2;while(f.some(x=>x.nombre===n))n=base+' '+(k++);f.push({nombre:n,tipo:m.tipo,texto:m.texto||'',items:m.items||[],tot:m.tot});try{await saveFavs(f);fa.textContent='★ Guardada como “'+n+'”';fa.disabled=true}catch(_){fa.textContent='No se pudo guardar'}return}
   const ed=e.target.closest('[data-edit]');
-  if(ed){const m=meals.find(x=>String(x.id)===ed.dataset.edit);if(!m)return;editing=m;mealType=m.tipo;renderChips();photo=null;$('#photoRow').hidden=true;$('#said').value=m.texto||'';
+  if(ed){const m=meals.find(x=>String(x.id)===ed.dataset.edit);if(!m)return;editing=m;mealType=m.tipo;renderChips();clearPhotos();$('#said').value=m.texto||'';
     draft={items:(m.items||[]).map(i=>({...i})),nota:'',texto:m.texto||''};renderDraft();$('#said').closest('.card,section,div').scrollIntoView({behavior:'smooth',block:'start'});return}
   const b=e.target.closest('[data-del]');if(!b)return;
   if(b.dataset.armed){try{await store.delMeal(b.dataset.del)}catch(err){b.textContent='No se pudo borrar'}return}
   b.dataset.armed='1';b.textContent='Toca otra vez para borrar';setTimeout(()=>{if(b.isConnected){delete b.dataset.armed;b.textContent='Borrar'}},3000);
 });
-$('#favs').addEventListener('click',e=>{const c=e.target.closest('[data-fav]');if(!c)return;const x=profile?.favs?.[+c.dataset.fav];if(!x)return;editing=null;photo=null;$('#photoRow').hidden=true;mealType=x.tipo;renderChips();$('#said').value='';draft={items:x.items.map(i=>({...i})),nota:'',texto:x.texto||x.nombre,fav:+c.dataset.fav};renderDraft();$('#result').scrollIntoView({behavior:'smooth',block:'center'})});
+$('#favs').addEventListener('click',e=>{const c=e.target.closest('[data-fav]');if(!c)return;const x=profile?.favs?.[+c.dataset.fav];if(!x)return;editing=null;clearPhotos();mealType=x.tipo;renderChips();$('#said').value='';draft={items:x.items.map(i=>({...i})),nota:'',texto:x.texto||x.nombre,fav:+c.dataset.fav};renderDraft();$('#result').scrollIntoView({behavior:'smooth',block:'center'})});
 $('#mealType').addEventListener('click',e=>{const c=e.target.closest('[data-m]');if(c){mealType=c.dataset.m;renderChips();if(draft?.items)renderDraft()}});
 
 /* ---------- photo ---------- */
-$('#pic').addEventListener('change',e=>{const f=e.target.files?.[0];if(!f)return;photo=f;$('#photoImg').src=URL.createObjectURL(f);$('#photoRow').hidden=false;e.target.value=''});
-$('#photoX').onclick=()=>{photo=null;$('#photoRow').hidden=true};
+const MAXP=5;let thumbUrls=[];
+function renderPhotos(){thumbUrls.forEach(u=>URL.revokeObjectURL(u));thumbUrls=photos.map(f=>URL.createObjectURL(f));
+  $('#photoRow').hidden=!photos.length;
+  $('#thumbs').innerHTML=thumbUrls.map((u,i)=>`<div class="th"><img src="${u}" alt="Foto ${i+1}"><button type="button" data-rmp="${i}" aria-label="Quitar foto">×</button></div>`).join('');
+  $('#photoHint').innerHTML=`${photos.length} de ${MAXP} fotos (etiquetas o plato).`+(photos.length<MAXP?' Toca la cámara para agregar otra.':'')+' Escribe cuánto comiste de cada una, ej: <i>2 porciones de claras</i>.'}
+function clearPhotos(){photos=[];renderPhotos()}
+$('#pic').addEventListener('change',e=>{const fs=[...(e.target.files||[])];e.target.value='';if(!fs.length)return;const room=MAXP-photos.length;photos=photos.concat(fs.slice(0,room));renderPhotos();if(fs.length>room)$('#photoHint').insertAdjacentHTML('beforeend',' <b>Máximo 5 fotos.</b>')});
+$('#thumbs').addEventListener('click',e=>{const b=e.target.closest('[data-rmp]');if(!b)return;photos.splice(+b.dataset.rmp,1);renderPhotos()});
 
 /* ---------- day nav ---------- */
 $('#prev').onclick=()=>{day=new Date(day.getTime()-864e5);watch()};
