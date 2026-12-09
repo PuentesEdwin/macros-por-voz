@@ -89,6 +89,9 @@ textarea:focus,input:focus,select:focus{outline:2px solid var(--btn);outline-off
 .sm{font-size:14px;color:var(--mute);list-style:none;padding:0;margin:6px 0 0}
 .sm li{display:grid;grid-template-columns:1fr auto;gap:2px 10px;padding:6px 0;border-top:1px dashed var(--line)}
 .sm li:first-child{border-top:0}
+#favs .lbl{font-size:13px;color:var(--mute);margin:12px 0 6px}
+.chip.fav{display:inline-flex;gap:6px;align-items:center}
+.chip.fav small{color:var(--mute);font-weight:400}
 .sm li .ik{white-space:nowrap;text-align:right}
 .sm li .im{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px 12px;font-size:13px}
 .sm li .im b{font-weight:600;color:var(--ink)}
@@ -152,6 +155,7 @@ label input,label select{margin-top:4px}
   <section class="card" id="composer">
     <h2>Registrar comida</h2>
     <div class="chips" id="mealType"></div>
+    <div id="favs"></div>
     <textarea id="said" placeholder="Ej: dos huevos revueltos con una tortilla de maíz, media taza de frijoles y un café con leche"></textarea>
     <div class="tools">
       <button type="button" class="ibtn" id="mic" aria-label="Dictar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
@@ -259,7 +263,7 @@ function renderLog(){
     <div class="macros">${['p','c','g','f'].map(k=>`<span><i class="dot" style="background:${COL[k]}"></i>${SHORT[k]} ${r0(m.tot?.[k])} g</span>`).join('')}</div>
     ${m.texto?`<p class="said">“${esc(m.texto)}”</p>`:''}
     <ul class="sm">${(m.items||[]).map(i=>`<li><span>${esc(i.nombre)}${i.cantidad?' · '+esc(i.cantidad):''}</span><span class="ik">${r0(i.kcal)} kcal</span><span class="im">${[['p','p'],['c','c'],['g','g'],['f','fibra']].map(([k,f])=>`<span><i class="dot" style="background:${COL[k]}"></i>${({p:"Prot",c:"Carb",g:"Grasa",f:"Fibra"})[k]} <b>${r0(i[f])}</b> g</span>`).join('')}</span></li>`).join('')}</ul>
-    <div style="display:flex;gap:14px;margin-top:6px"><button class="x" data-edit="${esc(m.id)}">Editar</button><button class="x" data-del="${esc(m.id)}">Borrar</button></div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px 14px;margin-top:6px"><button class="x" data-edit="${esc(m.id)}">Editar</button><button class="x" data-favadd="${esc(m.id)}">★ Guardar como favorita</button><button class="x" data-del="${esc(m.id)}">Borrar</button></div>
   </div>`).join('');
 }
 
@@ -271,7 +275,7 @@ function renderDraft(){
   if(draft.loading){box.innerHTML=`<div class="note">Calculando… ${draft.photo?'(leyendo la foto) ':''}esto toma unos segundos.</div>`;return}
   if(draft.error){box.innerHTML=`<p class="err">${esc(draft.error)}</p>${editing?'<div class="tools"><button class="ghost" id="discard">Cancelar edición</button></div>':''}`;return}
   const t=sumItems(draft.items), T=profile?.t, s=totals(editing?meals.filter(m=>m.id!==editing.id):meals);
-  box.innerHTML=`${editing?`<div class="note" style="margin-bottom:10px">Editando tu <b>${esc(editing.tipo.toLowerCase())}</b>${editing.ts?' de las '+new Date(editing.ts).toLocaleTimeString('es',{hour:'numeric',minute:'2-digit'}):''}. Corrige abajo y toca <b>Guardar cambios</b>.</div>`:''}<div class="items">${draft.items.map((i,n)=>`<div class="it">
+  box.innerHTML=`${draft.fav!=null&&!editing?`<div class="note" style="margin-bottom:10px">Tu favorita <b>★ ${esc(profile?.favs?.[draft.fav]?.nombre||'')}</b>. Si hoy cambió algo, corrígelo abajo y toca Recalcular. Si no, toca <b>Guardar</b>.</div>`:''}${editing?`<div class="note" style="margin-bottom:10px">Editando tu <b>${esc(editing.tipo.toLowerCase())}</b>${editing.ts?' de las '+new Date(editing.ts).toLocaleTimeString('es',{hour:'numeric',minute:'2-digit'}):''}. Corrige abajo y toca <b>Guardar cambios</b>.</div>`:''}<div class="items">${draft.items.map((i,n)=>`<div class="it">
       <div><div class="n">${esc(i.nombre)}</div><div class="q">${esc(i.cantidad||'')}${i.supuesto?' · '+esc(i.supuesto):''}</div></div>
       <div class="k">${r0(i.kcal)} kcal</div>
       <div class="m">P ${r0(i.p)} · C ${r0(i.c)} · G ${r0(i.g)} · Fib ${r0(i.fibra)}</div>
@@ -279,15 +283,18 @@ function renderDraft(){
     <div class="tot"><span>Total ${esc(mealType.toLowerCase())}</span><span>${t.kcal} kcal · P ${t.p} · C ${t.c} · G ${t.g}</span></div>
     ${T?`<p class="left">Después de esta comida te quedarían <b>${T.kcal-s.kcal-t.kcal} kcal</b> y <b>${T.p-s.p-t.p} g</b> de proteína.</p>`:''}
     ${draft.nota?`<div class="note">${esc(draft.nota)}</div>`:''}
-    <details class="fix" ${draft.photoUsed||editing?'open':''}><summary>¿Algo no es así? Corrige lo que detecté</summary>
+    <details class="fix" ${draft.photoUsed||editing||draft.fav!=null?'open':''}><summary>¿Algo no es así? Corrige lo que detecté</summary>
       <p class="hint" style="margin:6px 0">Cambia, borra o agrega en cada línea. Ej: “1 huevo entero y 3 claras”.</p>
       <textarea id="fixText">${esc(draft.items.map(i=>i.nombre+(i.cantidad?' · '+i.cantidad:'')).join('\n'))}</textarea>
       <div class="tools"><button type="button" class="ghost" id="recalc" style="flex:1">Recalcular con mis cambios</button></div>
     </details>
+    ${draft.fav!=null&&!editing?`<p style="margin:8px 0 0"><button class="x" id="unfav">Quitar de favoritas</button></p>`:''}
     <div class="tools"><button class="ghost" id="discard">${editing?'Cancelar':'Descartar'}</button><button class="go" id="save" ${draft.items.length?'':'disabled'}>${editing?'Guardar cambios':'Guardar '+esc(mealType.toLowerCase())}</button></div>
 `;
 }
 
+function renderFavs(){const f=profile?.favs||[];$('#favs').innerHTML=f.length?`<div class="lbl">★ Mis favoritas · un toque y la ajustas si hoy cambió algo</div><div class="chips">${f.map((x,i)=>`<button class="chip fav" data-fav="${i}">★ ${esc(x.nombre)} <small>${r0(x.tot?.kcal)} kcal</small></button>`).join('')}</div>`:''}
+async function saveFavs(f){const p={...profile,favs:f};await store.setProfile(p);profile=p;renderFavs()}
 function renderChips(){$('#mealType').innerHTML=MEALS.map(m=>`<button class="chip" aria-pressed="${m===mealType}" data-m="${m}">${m}</button>`).join('')}
 function renderDay(){
   const t=new Date();t.setHours(12,0,0,0);const diff=Math.round((day-t)/864e5);
@@ -390,6 +397,7 @@ $('#wz').addEventListener('submit',async e=>{
   if(e.target.id==='wzSave'){
     const p={name:a.name,sex:a.sex,age:a.age,lb:a.lb,ft:a.ft,inch:a.inch,days:a.days,steps:a.steps,type:a.type,job:a.job,meals:+a.meals,goal:a.goal,goalName:a.goalName,splitName:a.splitName,
       t:{kcal:+$('#t_kcal').value,p:+$('#t_p').value,c:+$('#t_c').value,g:+$('#t_g').value,f:+$('#t_f').value||30},updated:Date.now()};
+    if(profile?.favs&&!p.favs)p.favs=profile.favs;
     try{await store.setProfile(p);profile=p;$('#sheet').hidden=true;greet();renderDash()}
     catch(err){$('#storeNote').textContent='No pude guardar ('+(err.code||'error')+'). Intenta de nuevo.'}
   }
@@ -418,6 +426,7 @@ async function estimate(fix){
   const said=$('#said').value.trim();
   const text=fix?`Corrección de la persona (esto manda sobre la foto y lo anterior): calcula exactamente estos alimentos y cantidades:\n${fix}`+(said?`\n(Descripción original: ${said})`:''):said;
   if(!text&&!photo){$('#said').focus();return}
+  const prevFav=fix?draft?.fav:null;
   draft={loading:true,photo:!!photo};renderDraft();$('#calc').disabled=true;
   try{
     let session=curSession;
@@ -429,7 +438,7 @@ async function estimate(fix){
     const out=await r.json().catch(()=>({error:'server'}));
     if(!r.ok)throw out;
     const items=Array.isArray(out?.items)?out.items.filter(i=>i&&i.nombre).map(i=>({nombre:String(i.nombre).slice(0,80),cantidad:String(i.cantidad||'').slice(0,60),supuesto:String(i.supuesto||'').slice(0,120),kcal:r0(i.kcal),p:r0(i.p),c:r0(i.c),g:r0(i.g),fibra:r0(i.fibra)})):[];
-    draft=items.length?{items,nota:String(out.nota||'').slice(0,240),texto:said||(fix||''),photoUsed:!!photo&&!fix}:{error:'No encontré alimentos en lo que dijiste. Intenta describirlo de otra forma.'};
+    draft=items.length?{items,nota:String(out.nota||'').slice(0,240),texto:said||(fix||''),photoUsed:!!photo&&!fix,fav:prevFav}:{error:'No encontré alimentos en lo que dijiste. Intenta describirlo de otra forma.'};
   }catch(e){
     const msg={auth:'Tu sesión expiró. Vuelve a entrar.',no_key:'Falta configurar la clave de la IA en el servidor.',bad_key:'La clave de la IA del servidor no es válida.',rate_limited:'Muchas consultas seguidas. Espera un momento y vuelve a intentar.',refused:'No pude analizar eso. Descríbelo de otra forma.',timeout:'Tardó demasiado. Intenta otra vez.',photo:'No pude leer esa foto. Prueba con otra o toma una captura de pantalla.'}[e?.error];
     draft={error:msg||'No pude calcular ahora. Revisa tu conexión e intenta de nuevo.'};
@@ -441,6 +450,7 @@ $('#result').addEventListener('click',async e=>{
   const rm=e.target.closest('[data-rm]');
   if(rm){draft.items.splice(+rm.dataset.rm,1);renderDraft();return}
   if(e.target.id==='discard'){draft=null;if(editing){editing=null;$('#said').value=''}renderDraft();return}
+  if(e.target.id==='unfav'){const i=draft.fav;const f=[...(profile?.favs||[])];f.splice(i,1);try{await saveFavs(f)}catch(_){}draft.fav=null;renderDraft();return}
   if(e.target.id==='recalc'){const f=$('#fixText').value.trim();if(f)estimate(f);return}
   if(e.target.id==='save'){
     if(!store)return;
@@ -454,6 +464,8 @@ $('#result').addEventListener('click',async e=>{
   }
 });
 $('#log').addEventListener('click',async e=>{
+  const fa=e.target.closest('[data-favadd]');
+  if(fa){const m=meals.find(x=>String(x.id)===fa.dataset.favadd);if(!m||!store)return;const f=[...(profile?.favs||[])];const base='Mi '+m.tipo.toLowerCase();let n=base,k=2;while(f.some(x=>x.nombre===n))n=base+' '+(k++);f.push({nombre:n,tipo:m.tipo,texto:m.texto||'',items:m.items||[],tot:m.tot});try{await saveFavs(f);fa.textContent='★ Guardada como “'+n+'”';fa.disabled=true}catch(_){fa.textContent='No se pudo guardar'}return}
   const ed=e.target.closest('[data-edit]');
   if(ed){const m=meals.find(x=>String(x.id)===ed.dataset.edit);if(!m)return;editing=m;mealType=m.tipo;renderChips();photo=null;$('#photoRow').hidden=true;$('#said').value=m.texto||'';
     draft={items:(m.items||[]).map(i=>({...i})),nota:'',texto:m.texto||''};renderDraft();$('#said').closest('.card,section,div').scrollIntoView({behavior:'smooth',block:'start'});return}
@@ -461,6 +473,7 @@ $('#log').addEventListener('click',async e=>{
   if(b.dataset.armed){try{await store.delMeal(b.dataset.del)}catch(err){b.textContent='No se pudo borrar'}return}
   b.dataset.armed='1';b.textContent='Toca otra vez para borrar';setTimeout(()=>{if(b.isConnected){delete b.dataset.armed;b.textContent='Borrar'}},3000);
 });
+$('#favs').addEventListener('click',e=>{const c=e.target.closest('[data-fav]');if(!c)return;const x=profile?.favs?.[+c.dataset.fav];if(!x)return;editing=null;photo=null;$('#photoRow').hidden=true;mealType=x.tipo;renderChips();$('#said').value='';draft={items:x.items.map(i=>({...i})),nota:'',texto:x.texto||x.nombre,fav:+c.dataset.fav};renderDraft();$('#result').scrollIntoView({behavior:'smooth',block:'center'})});
 $('#mealType').addEventListener('click',e=>{const c=e.target.closest('[data-m]');if(c){mealType=c.dataset.m;renderChips();if(draft?.items)renderDraft()}});
 
 /* ---------- photo ---------- */
@@ -509,7 +522,7 @@ async function startFor(user){
   $('#authSheet').hidden=true;
   store=sbStore(sb,user.id);
   try{profile=await store.getProfile()}catch(e){profile=null}
-  greet();watch();
+  greet();watch();renderFavs();
   if(!profile)openProfile();
 }
 try{const em=localStorage.getItem('macrosvoz-email');if(em)$('#a_email').value=em}catch(_){}
