@@ -46,26 +46,38 @@ function parseLoose(t: string) {
 }
 type Img = { data: string; media_type: string };
 async function viaGemini(key: string, prompt: string, imgs: Img[]) {
-  const model = Deno.env.get("GEMINI_MODEL") || "gemini-3-flash-preview";
+  // The preview model is often overloaded (503). Retry on other Flash models before giving up.
+  const models = [...new Set([Deno.env.get("GEMINI_MODEL") || "gemini-3-flash-preview", "gemini-flash-latest", "gemini-2.5-flash"])];
   const parts: unknown[] = [];
   for (const img of imgs) parts.push({ inline_data: { mime_type: img.media_type, data: img.data } });
   parts.push({ text: prompt + `\n\nResponde SOLO con un objeto JSON, sin texto extra, con esta forma exacta:
 {"items":[{"nombre":"Pechuga de pollo a la plancha","cantidad":"6 oz (170 g)","kcal":280,"p":53,"c":0,"g":6,"fibra":0,"supuesto":""}],"nota":""}` });
-  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-    body: JSON.stringify({ contents: [{ role: "user", parts }] }),
-  });
-  if (r.status === 429) return json({ error: "rate_limited" }, 429);
-  if (r.status === 400 || r.status === 401 || r.status === 403) {
-    const d = await r.text();
-    return json({ error: /API key/i.test(d) ? "bad_key" : "bad_request", detail: d.slice(0, 300) }, 500);
+  const payload = JSON.stringify({ contents: [{ role: "user", parts }], generationConfig: { responseMimeType: "application/json" } });
+  let last: Response = json({ error: "upstream" }, 502);
+  for (const model of models) {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+      body: payload,
+    });
+    if (r.status === 400 || r.status === 401 || r.status === 403) {
+      const d = await r.text();
+      console.error("gemini", model, r.status, d.slice(0, 300));
+      if (/API key/i.test(d)) return json({ error: "bad_key" }, 500);
+      last = json({ error: "bad_request", detail: d.slice(0, 300) }, 500);
+      continue;
+    }
+    if (!r.ok) {
+      console.error("gemini", model, r.status, (await r.text()).slice(0, 300));
+      last = r.status === 429 ? json({ error: "rate_limited" }, 429) : json({ error: "upstream", status: r.status }, 502);
+      continue;
+    }
+    const d = await r.json();
+    const text = (d?.candidates?.[0]?.content?.parts || []).map((p: { text?: string }) => p.text || "").join("");
+    if (!text) { console.error("gemini", model, "no text", JSON.stringify(d).slice(0, 300)); last = json({ error: "refused" }, 422); continue; }
+    try { return json(parseLoose(text)); } catch { console.error("gemini", model, "bad json", text.slice(0, 200)); last = json({ error: "empty_completion" }, 502); }
   }
-  if (!r.ok) return json({ error: "upstream", status: r.status }, 502);
-  const d = await r.json();
-  const text = (d?.candidates?.[0]?.content?.parts || []).map((p: { text?: string }) => p.text || "").join("");
-  if (!text) return json({ error: "refused" }, 422);
-  try { return json(parseLoose(text)); } catch { return json({ error: "empty_completion" }, 502); }
+  return last;
 }
 
 Deno.serve(async (req) => {
